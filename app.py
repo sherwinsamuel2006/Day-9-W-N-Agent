@@ -970,6 +970,7 @@ def groq_recommendations(
     model: str,
     weather: dict[str, Any],
     mode: str,
+    fallback_models: list[str] | None = None,
 ) -> str:
 
     current = weather.get("current", {})
@@ -1032,48 +1033,83 @@ def groq_recommendations(
         )
     )
 
-    response = http_json(
-        GROQ_BASE + "/chat/completions",
-        method="POST",
-        headers=groq_headers(api_key),
+    candidates = []
+    for candidate in [model] + (fallback_models or []):
+        if candidate not in candidates:
+            candidates.append(candidate)
 
-        payload={
-            "model": model,
+    for candidate_index, candidate in enumerate(candidates):
+        for attempt in (1, 2):
+            try:
+                response = http_json(
+                    GROQ_BASE + "/chat/completions",
+                    method="POST",
+                    headers=groq_headers(api_key),
 
-            "messages": [
-                {
-                    "role": "system",
-                    "content": system,
-                },
-                {
-                    "role": "user",
-                    "content": user,
-                },
-            ],
+                    payload={
+                        "model": candidate,
 
-            "max_completion_tokens": 600,
-            "temperature": 0.2,
-        },
+                        "messages": [
+                            {
+                                "role": "system",
+                                "content": system,
+                            },
+                            {
+                                "role": "user",
+                                "content": user,
+                            },
+                        ],
 
-        timeout=60,
+                        "max_completion_tokens": (
+                            900 if candidate_index == 0 else 600
+                        ),
+                        "temperature": (
+                            0.2 if attempt == 1 else 0.0
+                        ),
+                    },
+
+                    timeout=60,
+                )
+
+                choices = response.get("choices") or []
+                message = (
+                    choices[0].get("message", {})
+                    if choices
+                    else {}
+                )
+                content = message.get("content")
+
+                if isinstance(content, str) and content.strip():
+                    if candidate != model:
+                        log(
+                            f"Groq fallback model {candidate} "
+                            "returned the recommendation."
+                        )
+                    return strip_emoji(content.strip())
+
+                finish_reason = (
+                    choices[0].get("finish_reason")
+                    if choices
+                    else None
+                )
+                log(
+                    f"Groq returned no recommendation text from "
+                    f"{candidate} (attempt {attempt}, "
+                    f"finish_reason={finish_reason or 'unknown'}). "
+                    f"{'Retrying.' if attempt == 1 else 'Trying fallback.'}"
+                )
+
+            except Exception as exc:
+                log(
+                    f"Groq recommendation request failed for "
+                    f"{candidate} (attempt {attempt}): "
+                    f"{str(exc)[:200]}"
+                )
+
+    raise RuntimeError(
+        "Groq returned no usable recommendation after retries "
+        "and fallback models."
     )
-
-    choices = response.get("choices") or []
-
-    content = (
-        choices[0]
-        .get("message", {})
-        .get("content")
-        if choices
-        else None
-    )
-
-    if not isinstance(content, str) or not content.strip():
-        raise RuntimeError(
-            "Groq returned an empty recommendation."
-        )
-
-    return strip_emoji(content.strip())
 
 
 # ---------------------------------------------------------
@@ -1525,6 +1561,7 @@ def run_workflow(
         model,
         weather,
         mode,
+        working,
     )
 
     print(
