@@ -1519,6 +1519,7 @@ def send_email(
 def run_workflow(
     api_key: str,
     model: str,
+    fallback_models: list[str] | None = None,
 ) -> None:
 
     log("Acquiring current device location...")
@@ -1561,7 +1562,7 @@ def run_workflow(
         model,
         weather,
         mode,
-        working,
+        fallback_models,
     )
 
     print(
@@ -1796,6 +1797,7 @@ def run_scheduler(
                 run_workflow(
                     api_key,
                     model,
+                    working,
                 )
 
                 state[last_key] = today
@@ -2010,6 +2012,7 @@ def main() -> int:
             run_workflow(
                 api_key,
                 model,
+                working,
             )
         else:
             run_time = get_run_time()
