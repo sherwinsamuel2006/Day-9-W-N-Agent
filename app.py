@@ -1117,22 +1117,28 @@ def format_value(
 def get_mail_settings() -> tuple[str, str, str]:
 
     recipient = os.getenv(
-        "WEATHER_EMAIL_TO", ""
+        "RECEIVER_EMAIL",
+        os.getenv("WEATHER_EMAIL_TO", ""),
     ).strip()
 
     if not recipient:
-        recipient = input(
-            "Recipient email address: "
-        ).strip()
+        if not sys.stdin.isatty():
+            raise RuntimeError(
+                "Set RECEIVER_EMAIL in the environment."
+            )
+        recipient = input("Recipient email address: ").strip()
 
     sender = os.getenv(
-        "GMAIL_ADDRESS", ""
+        "SENDER_EMAIL",
+        os.getenv("GMAIL_ADDRESS", ""),
     ).strip()
 
     if not sender:
-        sender = input(
-            "Gmail sender address: "
-        ).strip()
+        if not sys.stdin.isatty():
+            raise RuntimeError(
+                "Set SENDER_EMAIL in the environment."
+            )
+        sender = input("Gmail sender address: ").strip()
 
     password = os.getenv(
         "GMAIL_APP_PASSWORD", ""
