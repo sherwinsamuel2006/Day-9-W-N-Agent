@@ -218,32 +218,54 @@ def location_from_environment() -> dict[str, Any]:
 
 
 def location_from_ip() -> dict[str, Any]:
-    data = http_json(
-        "https://ipapi.co/json/"
+    providers = (
+        ("https://ipapi.co/json/", "ipapi"),
+        ("https://ipwho.is/", "ipwho"),
+        ("https://ipinfo.io/json", "ipinfo"),
     )
+    errors = []
 
-    if (
-        data.get("error")
-        or data.get("latitude") is None
-        or data.get("longitude") is None
-    ):
-        raise RuntimeError(
-            "IP location service did not return coordinates."
-        )
+    for url, provider_name in providers:
+        try:
+            data = http_json(url)
 
-    return {
-        "latitude": parse_coordinate(
-            data.get("latitude"), "latitude"
-        ),
-        "longitude": parse_coordinate(
-            data.get("longitude"), "longitude"
-        ),
-        "accuracy_m": None,
-        "source": (
-            "Approximate IP location "
-            "(not GPS; may identify only the city or region)"
-        ),
-    }
+            if provider_name == "ipinfo":
+                location = str(data.get("loc", "")).split(",", 1)
+                latitude = location[0] if len(location) == 2 else None
+                longitude = location[1] if len(location) == 2 else None
+            else:
+                latitude = data.get("latitude")
+                longitude = data.get("longitude")
+
+            if (
+                data.get("error")
+                or data.get("success") is False
+                or latitude is None
+                or longitude is None
+            ):
+                raise RuntimeError(
+                    "IP location service did not return coordinates."
+                )
+
+            return {
+                "latitude": parse_coordinate(
+                    latitude, "latitude"
+                ),
+                "longitude": parse_coordinate(
+                    longitude, "longitude"
+                ),
+                "accuracy_m": None,
+                "source": (
+                    "Approximate IP location "
+                    "(not GPS; may identify only the city or region)"
+                ),
+            }
+        except Exception as exc:
+            errors.append(f"{provider_name}: {exc}")
+
+    raise RuntimeError(
+        "IP location is unavailable: " + "; ".join(errors)
+    )
 
 
 def location_from_gpsd() -> dict[str, Any]:
@@ -598,11 +620,10 @@ def location_from_geoclue() -> dict[str, Any]:
 def get_current_location() -> dict[str, Any]:
     providers = [
         location_from_environment,
+        location_from_ip,
     ]
 
-    if sys.platform.startswith("win"):
-        providers.append(location_from_ip)
-    else:
+    if not sys.platform.startswith("win"):
         providers.extend([
             location_from_gpsd,
             location_from_geoclue,
@@ -636,9 +657,9 @@ def get_current_location() -> dict[str, Any]:
 
     raise RuntimeError(
         "Could not determine location.\n"
-        "On Windows, allow internet access for approximate IP "
-        "location or configure WEATHER_LATITUDE and "
-        "WEATHER_LONGITUDE in your environment.\n"
+        "Allow internet access for approximate IP location or "
+        "configure WEATHER_LATITUDE and WEATHER_LONGITUDE "
+        "in your environment.\n"
         + "\n".join(errors)
     )
 
