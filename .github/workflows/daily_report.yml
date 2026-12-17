@@ -1,0 +1,79 @@
+name: Daily Weather and News Briefing
+
+# 06:30 IST = 01:00 UTC, and 17:30 IST = 12:00 UTC.
+on:
+  schedule:
+    - cron: "0 1 * * *"
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      # Check out the application and workflow files.
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Install the supported Python runtime and enable pip dependency caching.
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      # Install only the dependencies declared for the application.
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # Schedule runs use the India clock to choose a unique slot marker.
+      - name: Compute scheduled slot
+        if: ${{ github.event_name == 'schedule' }}
+        shell: bash
+        run: |
+          echo "SLOT=$(TZ=Asia/Kolkata date +%Y-%m-%d-%p)" >> "$GITHUB_ENV"
+
+      # Restore the duplicate-send marker only for scheduled runs.
+      - name: Restore sent marker
+        id: restore-sent-marker
+        if: ${{ github.event_name == 'schedule' }}
+        uses: actions/cache@v4
+        with:
+          key: sent-${{ env.SLOT }}
+          path: .sent_marker
+
+      # Skip the send step if this scheduled slot already ran successfully.
+      - name: Skip duplicate scheduled send
+        if: ${{ github.event_name == 'schedule' && steps.restore-sent-marker.outputs.cache-hit == 'true' }}
+        shell: bash
+        run: |
+          echo "This scheduled slot was already sent; skipping." >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      # Run the same entry point locally and in GitHub Actions.
+      - name: Send briefing
+        if: ${{ github.event_name == 'workflow_dispatch' || steps.restore-sent-marker.outputs.cache-hit != 'true' }}
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          WEATHER_API_KEY: ${{ secrets.WEATHER_API_KEY }}
+          NEWS_API_KEY: ${{ secrets.NEWS_API_KEY }}
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          RECEIVER_EMAIL: ${{ secrets.RECEIVER_EMAIL }}
+        run: python app.py
+
+      # Create the marker only after the successful send step.
+      - name: Create sent marker
+        if: ${{ github.event_name == 'schedule' && success() }}
+        shell: bash
+        run: |
+          printf 'sent\n' > .sent_marker
